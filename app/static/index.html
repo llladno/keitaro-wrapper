@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Обёртка над Keitaro</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+</head>
+<body x-data="app()" x-init="init()" @keydown.escape.window="onEscape()">
+  <!-- иконки (Feather, MIT) -->
+  <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+    <symbol id="i-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
+  </svg>
+
+  <div class="topbar" :class="{on: busy}"></div>
+
+  <header class="top">
+    <h1>Обёртка над Keitaro</h1>
+    <nav class="tabs" :data-tab="tab">
+      <span class="tab-ink"></span>
+      <button class="tab" :class="{active: tab === 'create'}" @click="go('create')">Создать кампанию</button>
+      <button class="tab" :class="{active: tab === 'editor'}" @click="go('editor')">Редактор</button>
+    </nav>
+    <a class="admin-link" x-cloak x-show="meta" :href="meta && meta.admin_url" target="_blank" rel="noopener">
+      Админка Keitaro <svg class="ico"><use href="#i-ext"/></svg>
+    </a>
+  </header>
+
+  <!-- уведомления -->
+  <div class="toast" :class="toast && toast.kind" x-cloak x-show="toastShown" @click="toastShown = false"
+       x-transition:enter="t-enter" x-transition:enter-start="t-enter-start" x-transition:enter-end="t-enter-end"
+       x-transition:leave="t-leave" x-transition:leave-start="t-leave-start" x-transition:leave-end="t-leave-end">
+    <svg class="ico"><use :href="toast && toast.kind === 'error' ? '#i-x' : '#i-check'"/></svg>
+    <span x-text="toast && toast.text"></span>
+  </div>
+
+  <!-- диалог подтверждения -->
+  <div class="modal-backdrop" x-cloak x-show="confirmUi.open" x-transition.opacity.duration.220ms @click.self="answer(false)">
+    <div class="modal" role="dialog" aria-modal="true" x-show="confirmUi.open" x-transition.opacity.scale.92.duration.240ms>
+      <h3>Подтвердите действие</h3>
+      <p x-text="confirmUi.text"></p>
+      <div class="modal-actions">
+        <button class="btn ghost" @click="answer(false)">Отмена</button>
+        <button class="btn primary" @click="answer(true)" x-text="confirmUi.yes"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Создатель кампаний ===== -->
+  <main class="view" x-cloak x-show="tab === 'create'" x-data="offerPicker()">
+    <section class="card narrow">
+      <h2>Новая кампания</h2>
+      <template x-if="meta && meta.defaults">
+        <p class="hint">Домен <b x-text="meta.defaults.domain"></b>, группа <b x-text="meta.defaults.group"></b>, источник <b x-text="meta.defaults.source"></b></p>
+      </template>
+
+      <div class="field">
+        <label for="name">Название</label>
+        <input id="name" class="input" x-model="form.name" placeholder="test_фамилия_campaign1" autocomplete="off">
+      </div>
+
+      <!-- гео: выпадающий список с чекбоксами -->
+      <div class="field">
+        <label>Гео</label>
+        <div class="select" :class="{open: geo.open}" @click.outside="geo.open = false">
+          <div class="select-trigger" id="geo-trigger" tabindex="0" role="combobox" :aria-expanded="geo.open"
+               @click="toggleGeoMenu()" @keydown="geoKey($event)">
+            <span class="chips">
+              <template x-for="code in form.geo" :key="code">
+                <span class="chip" @click.stop="toggleGeo(code)" title="Убрать страну">
+                  <span x-text="flagOf(code)"></span><span x-text="code"></span><svg class="ico"><use href="#i-x"/></svg>
+                </span>
+              </template>
+              <span class="placeholder" x-show="!form.geo.length">Выберите страны</span>
+            </span>
+            <svg class="ico chev"><use href="#i-chevron"/></svg>
+          </div>
+          <div class="dropdown" x-cloak x-show="geo.open" x-transition.opacity.scale.95.origin.top.duration.160ms>
+            <div class="dd-search">
+              <svg class="ico"><use href="#i-search"/></svg>
+              <input id="geo-search" x-model="geo.query" @input="geo.active = 0" @keydown="geoKey($event)" placeholder="Поиск: Австралия, AU…" autocomplete="off">
+            </div>
+            <ul class="dd-list" id="geo-list">
+              <template x-for="(country, i) in geoFiltered" :key="country.code">
+                <li :class="{active: i === geo.active, checked: form.geo.includes(country.code)}" @click="toggleGeo(country.code)" @mousemove="geo.active = i">
+                  <span class="check"><svg class="ico"><use href="#i-check"/></svg></span>
+                  <span class="flag" x-text="country.flag"></span>
+                  <span class="grow" x-text="country.name"></span>
+                  <em x-text="country.code"></em>
+                </li>
+              </template>
+              <li class="empty" x-show="!geoFiltered.length">Ничего не найдено</li>
+            </ul>
+            <div class="dd-foot">
+              <span x-text="`Выбрано: ${form.geo.length}`"></span>
+              <button type="button" class="link" :disabled="!form.geo.length" @click="form.geo = []">Очистить</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- оффер: автокомплит -->
+      <div class="field">
+        <label for="offer">Оффер</label>
+        <div class="picker" @click.outside="open = false">
+          <div class="input-wrap">
+            <svg class="ico"><use href="#i-search"/></svg>
+            <input id="offer" class="input" x-model="query" @input="onInput()" @focus="search()" @keydown="onKey($event)" placeholder="ID или название оффера" autocomplete="off">
+          </div>
+          <ul class="dropdown dd-list offer-list" x-cloak x-show="open && results.length" x-transition.opacity.scale.95.origin.top.duration.160ms>
+            <template x-for="(o, i) in results" :key="o.id">
+              <li :class="{active: i === active}" @click="pick(o)" @mousemove="active = i">
+                <span class="grow" x-text="label(o)"></span><em x-text="o.country.join(', ')"></em>
+              </li>
+            </template>
+          </ul>
+        </div>
+      </div>
+
+      <button class="btn primary block" id="create" :class="{loading: isLoading('create')}" :disabled="busy || !canCreate || !picked" @click="createCampaign($data)">
+        <svg class="ico"><use href="#i-plus"/></svg><span>Создать кампанию</span>
+      </button>
+
+      <div class="result" x-cloak x-show="created" x-transition.opacity.scale.95.origin.top.duration.260ms>
+        <p>Кампания создана: <b x-text="created && created.name"></b> (ID <span x-text="created && created.id"></span>)</p>
+        <a :href="created && created.admin_url" target="_blank" rel="noopener">Открыть в Keitaro <svg class="ico"><use href="#i-ext"/></svg></a>
+        <button class="btn sm" id="open-editor" @click="openInEditor(created.id)">Открыть в редакторе</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===== Редактор кампании ===== -->
+  <main class="view editor" x-cloak x-show="tab === 'editor'">
+    <div class="toolbar">
+      <div class="select grow" id="campaign-select" :class="{open: campaignOpen}" @click.outside="campaignOpen = false">
+        <div class="select-trigger" tabindex="0" role="combobox" :aria-expanded="campaignOpen" @click="toggleCampaignMenu()" @keydown="campaignKey($event)">
+          <span class="value" x-show="selectedCampaign"><b x-text="selectedCampaign && selectedCampaign.id"></b> <span x-text="selectedCampaign && selectedCampaign.name"></span></span>
+          <span class="placeholder" x-show="!selectedCampaign">Выберите кампанию</span>
+          <svg class="ico chev"><use href="#i-chevron"/></svg>
+        </div>
+        <ul class="dropdown dd-list" id="campaign-list" x-cloak x-show="campaignOpen" x-transition.opacity.scale.95.origin.top.duration.160ms>
+          <template x-for="(c, i) in campaigns" :key="c.id">
+            <li :class="{active: i === campaignActive, checked: String(c.id) === selected}" @click="selectCampaign(c)" @mousemove="campaignActive = i">
+              <b x-text="c.id"></b><span class="grow" x-text="c.name"></span><svg class="ico tick"><use href="#i-check"/></svg>
+            </li>
+          </template>
+          <li class="empty" x-show="!campaigns.length">Кампаний пока нет</li>
+        </ul>
+      </div>
+      <button class="btn icon" :class="{loading: isLoading('refresh')}" :disabled="busy" @click="loadCampaigns()" title="Обновить список кампаний">
+        <svg class="ico"><use href="#i-refresh"/></svg>
+      </button>
+      <button class="btn" id="fetch" :class="{loading: isLoading('fetch')}" :disabled="busy || !selected" @click="fetchStreams()" title="Перечитать потоки из Keitaro">
+        <svg class="ico"><use href="#i-download"/></svg><span>Загрузить потоки</span>
+      </button>
+      <button class="btn primary" id="push-all" :class="{loading: isLoading('pushAll')}" :disabled="busy || !dirtyCount" @click="pushAll()">
+        <svg class="ico"><use href="#i-upload"/></svg><span>Опубликовать в Keitaro<span class="count" :class="{off: !dirtyCount}" x-text="` (${dirtyCount || 0})`"></span></span>
+      </button>
+    </div>
+
+    <p class="hint empty-hint" x-show="!state && !streamsLoading">Выберите кампанию, потоки загрузятся сами.</p>
+
+    <!-- заглушка на время загрузки -->
+    <div class="streams" x-show="streamsLoading" x-cloak>
+      <div class="stream skeleton" style="--i:0"><div class="sk w40"></div><div class="sk w90"></div><div class="sk w70"></div></div>
+      <div class="stream skeleton" style="--i:1"><div class="sk w30"></div><div class="sk w90"></div><div class="sk w60"></div><div class="sk w80"></div></div>
+    </div>
+
+    <template x-if="state">
+      <div class="streams">
+        <template x-for="(stream, si) in state.streams" :key="stream.id">
+          <section class="stream" :class="{dirty: stream.dirty, muted: !stream.editable}" :style="`--i:${si}`" x-data="offerPicker()">
+            <header>
+              <h3><span class="pos" x-text="`#${stream.position}`"></span> <span x-text="stream.name"></span></h3>
+              <span class="badge" x-text="`${typeLabel(stream.type)} · ${schemaLabel(stream.schema)}`"></span>
+              <span class="badge warn" x-cloak x-show="stream.dirty" x-transition.opacity.scale.90.duration.220ms>не опубликован</span>
+              <span class="badge" x-show="stream.editable">Σ <span x-count="stream.total" data-suffix="%"></span></span>
+              <span class="spacer"></span>
+              <span class="actions" x-cloak x-show="stream.dirty" x-transition.opacity.scale.90.duration.220ms>
+                <button class="btn ghost sm" :class="{loading: isLoading(`cancel:${stream.id}`)}" :disabled="busy" @click="cancelStream(stream)">
+                  <svg class="ico"><use href="#i-undo"/></svg><span>Отменить</span>
+                </button>
+                <button class="btn primary sm" :class="{loading: isLoading(`push:${stream.id}`)}" :disabled="busy" @click="pushStream(stream)">
+                  <svg class="ico"><use href="#i-upload"/></svg><span>Опубликовать</span>
+                </button>
+              </span>
+            </header>
+
+            <p class="hint" x-show="!stream.editable">Поток без офферов: его содержимое не разбираем.</p>
+
+            <div class="table-wrap" x-show="stream.editable && stream.offers.length">
+              <table>
+                <thead><tr><th>ID</th><th>Оффер</th><th>Гео</th><th class="num">Доля</th><th></th></tr></thead>
+                <tbody>
+                  <template x-for="(offer, oi) in stream.offers" :key="offer.offer_id">
+                    <tr :class="{removed: offer.removed, pending: offer.pending}" :data-flip="`${stream.id}:${offer.offer_id}`" :style="`--i:${oi}`">
+                      <td class="id" x-text="offer.offer_id"></td>
+                      <td class="name" x-text="offer.name"></td>
+                      <td x-text="offer.country.join(', ')"></td>
+                      <td class="num"><b x-count="offer.share" data-suffix="%"></b></td>
+                      <td class="row-actions">
+                        <div class="btn-group" x-show="!offer.removed" x-transition.opacity.duration.200ms>
+                          <button class="btn sm pin" :class="{on: offer.pinned, loading: isLoading(`pin:${stream.id}:${offer.offer_id}`)}" :disabled="busy"
+                                  :title="offer.pinned ? 'Открепить вес' : 'Закрепить вес'" @click="togglePin(stream, offer)">
+                            <svg class="ico"><use href="#i-pin"/></svg><span class="txt" x-text="offer.pinned ? 'Закреплён' : 'Закрепить'"></span>
+                          </button>
+                          <button class="btn sm danger" :class="{loading: isLoading(`rm:${stream.id}:${offer.offer_id}`)}" :disabled="busy" title="Убрать оффер из потока" @click="removeOffer(stream, offer)">
+                            <svg class="ico"><use href="#i-trash"/></svg><span class="txt">Удалить</span>
+                          </button>
+                        </div>
+                        <div class="btn-group" x-show="offer.removed" x-transition.opacity.duration.200ms>
+                          <button class="btn sm" :class="{loading: isLoading(`back:${stream.id}:${offer.offer_id}`)}" :disabled="busy" title="Вернуть оффер в поток" @click="restoreOffer(stream, offer)">
+                            <svg class="ico"><use href="#i-undo"/></svg><span class="txt">Вернуть</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="add" x-show="stream.editable">
+              <div class="picker grow" @click.outside="open = false">
+                <div class="input-wrap">
+                  <svg class="ico"><use href="#i-search"/></svg>
+                  <input class="input" x-model="query" @input="onInput()" @focus="search()" @keydown="onKey($event)" placeholder="Добавить оффер: ID или название" autocomplete="off">
+                </div>
+                <ul class="dropdown dd-list offer-list" x-cloak x-show="open && results.length" x-transition.opacity.scale.95.origin.top.duration.160ms>
+                  <template x-for="(o, i) in results" :key="o.id">
+                    <li :class="{active: i === active}" @click="pick(o)" @mousemove="active = i">
+                      <span class="grow" x-text="label(o)"></span><em x-text="o.country.join(', ')"></em>
+                    </li>
+                  </template>
+                </ul>
+              </div>
+              <button class="btn" :class="{loading: isLoading(`add:${stream.id}`)}" :disabled="busy || !picked" @click="addOffer(stream, $data)">
+                <svg class="ico"><use href="#i-plus"/></svg><span>Добавить</span>
+              </button>
+            </div>
+          </section>
+        </template>
+      </div>
+    </template>
+  </main>
+</body>
+</html>
