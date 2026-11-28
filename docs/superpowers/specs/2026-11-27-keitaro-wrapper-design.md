@@ -119,7 +119,7 @@ SQLAlchemy 2.0, миграции Alembic (`0001_initial`).
 - **Restore / Bring back** (`POST .../offers/{offer_id}/restore`): привязка должна быть удалённой (`removed=да`, неважно, опубликовано удаление или нет). `removed=нет, share=0`, перерасчёт (оффер становится незакреплённым).
 - **Pin / Unpin** (`POST|DELETE .../offers/{offer_id}/pin`): Pin допустим только для активной незакреплённой привязки и только если останется хотя бы один незакреплённый активный оффер, иначе 409. Unpin снимает флаг и делает перерасчёт.
 - **Cancel** (`POST /api/streams/{id}/cancel`): откат к снимку Keitaro. Черновики удаляются; `removed=да, published=да` → `removed=нет, share=published_share`; активные опубликованные получают `share=published_share`.
-- **Push** (`POST /api/streams/{id}/push`, `POST /api/campaigns/{kid}/push` для всех жёлтых): `PUT /streams/{keitaro_id}` с `offers = [{offer_id, share, state: active}]` для всех активных привязок. После успешного ответа активные получают `published=да, published_share=share`, удалённые становятся архивными (`published=нет`). При ошибке API БД не меняется. Поток без изменений публиковать нельзя (409).
+- **Push** (`POST /api/streams/{id}/push`, `POST /api/campaigns/{kid}/push` для всех жёлтых): `PUT /streams/{keitaro_id}` с `offers = [{offer_id, share, state: active}]` для всех активных привязок. После успешного ответа активные получают `published=да, published_share=share`, удалённые становятся архивными (`published=нет`). При ошибке API БД не меняется. Поток без изменений публиковать нельзя (409). Перед записью поток читается из Keitaro (`GET /streams/{id}`) и сверяется со снимком (`published_share` опубликованных привязок): если его изменили или удалили в Keitaro после Fetch, возвращается 409 с описанием изменений и ничего не пишется. Общий Push сначала сверяет все потоки и только потом пишет.
 
 Перерасчёт, снимающий закрепления, добавляет в `notices` сообщение.
 
@@ -147,7 +147,7 @@ POST   /api/streams/{id}/push
 `StreamState`: `{id, keitaro_id, name, type, schema, position, editable, dirty, total, offers: [...], notices: []}`.
 Оффер в потоке: `{offer_id, name, country, share, pinned, removed, pending: "added"|"removed"|"changed"|null, published_share}`. Порядок: активные по `id` привязки, затем архивные.
 
-Ошибки: `404` нет сущности, `409` нарушение правила (оффер уже в потоке, нечего публиковать, нельзя закрепить последний), `422` валидация, `502` ошибка Keitaro (в `detail` код и тело ответа апстрима), `503` не настроен ключ. Тело ошибки: `{"detail": "..."}`.
+Ошибки: `404` нет сущности, `409` нарушение правила (оффер уже в потоке, нечего публиковать, нельзя закрепить последний, поток изменён в Keitaro после загрузки), `422` валидация, `502` ошибка Keitaro (в `detail` код и тело ответа апстрима), `503` не настроен ключ. Тело ошибки: `{"detail": "..."}`.
 
 ## 10. Интерфейс
 
