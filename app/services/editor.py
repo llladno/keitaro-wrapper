@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import ConflictError, NotFoundError
 from app.keitaro.catalog import Catalog
-from app.keitaro.client import KeitaroClient
+from app.keitaro.client import KeitaroClient, KeitaroError
 from app.models import Campaign, Offer, Stream, StreamOffer
 from app.services.state import EDITABLE_SCHEMA, stream_dirty
 from app.services.weights import WeightItem, rebalance
@@ -171,9 +171,56 @@ class EditorService:
         stream = self._stream(stream_id)
         if not stream_dirty(stream):
             raise ConflictError("В потоке нет несохранённых изменений")
+        self._ensure_in_sync(stream)
+        self._publish(stream)
+        return Outcome(stream)
+
+    def push_campaign(self, keitaro_id: int) -> Campaign:
+        campaign = self.get_campaign(keitaro_id)
+        dirty = [s for s in campaign.streams if stream_dirty(s)]
+        if not dirty:
+            raise ConflictError("Нет несохранённых изменений")
+        for stream in dirty:  # сначала сверяем все потоки: при конфликте не уйдёт ни один
+            self._ensure_in_sync(stream)
+        for stream in dirty:
+            self._publish(stream)
+        return campaign
+
+    def _ensure_in_sync(self, stream: Stream) -> None:
+        """PUT заменяет офферы потока целиком, поэтому перед записью сверяем Keitaro с последней загрузкой.
+
+        Иначе правки, сделанные в Keitaro после Fetch, были бы молча затёрты.
+        """
+        try:
+            remote = self._client.get_stream(stream.keitaro_id)
+        except KeitaroError as exc:
+            if exc.status_code == 404:
+                raise ConflictError(f"Поток «{stream.name}» удалён в Keitaro. Нажмите «Загрузить потоки».") from exc
+            raise
+        actual = {int(o["offer_id"]): int(o.get("share") or 0) for o in remote.get("offers") or []}
+        known = {link.offer_id: link.published_share or 0 for link in stream.links if link.published}
+        if actual == known:
+            return
+
+        added = sorted(set(actual) - set(known))
+        removed = sorted(set(known) - set(actual))
+        changed = sorted(offer_id for offer_id in set(actual) & set(known) if actual[offer_id] != known[offer_id])
+        parts = []
+        if added:
+            parts.append(f"добавлены: {', '.join(map(str, added))}")
+        if removed:
+            parts.append(f"удалены: {', '.join(map(str, removed))}")
+        if changed:
+            parts.append(f"доли изменены: {', '.join(map(str, changed))}")
+        raise ConflictError(
+            f"Поток «{stream.name}» изменили в Keitaro после загрузки ({'; '.join(parts)}). "
+            "Нажмите «Загрузить потоки»: правки в обёртке сбросятся, и их можно сделать заново."
+        )
+
+    def _publish(self, stream: Stream) -> None:
         self._db.flush()
         active = sorted((l for l in stream.links if not l.removed), key=lambda l: l.id)
-        # PUT заменяет состав офферов целиком; пока API не ответил, БД не меняем
+        # пока API не ответил, БД не меняем
         self._client.update_stream(
             stream.keitaro_id,
             {"offers": [{"offer_id": l.offer_id, "share": l.share, "state": "active"} for l in active]},
@@ -184,16 +231,6 @@ class EditorService:
             else:
                 link.published, link.published_share = True, link.share
         self._db.commit()
-        return Outcome(stream)
-
-    def push_campaign(self, keitaro_id: int) -> Campaign:
-        campaign = self.get_campaign(keitaro_id)
-        dirty = [s for s in campaign.streams if stream_dirty(s)]
-        if not dirty:
-            raise ConflictError("Нет несохранённых изменений")
-        for stream in dirty:
-            self.push_stream(stream.id)
-        return campaign
 
     # ---------- внутреннее
     def _stream(self, stream_id: int) -> Stream:

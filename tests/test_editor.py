@@ -247,3 +247,55 @@ def test_remove_clears_pin(editor, stream):
     editor.pin_offer(stream.id, 18001)
     editor.remove_offer(stream.id, 18001)
     assert not link(stream, 18001).pinned
+
+
+# ---------- защита Push от затирания правок, сделанных в Keitaro после загрузки
+
+
+def test_push_is_refused_when_offer_was_added_in_keitaro_after_fetch(editor, stream, fake, seeded):
+    editor.add_offer(stream.id, 18004)
+    external = [(18001, 34), (18002, 33), (18003, 33), (18005, 10)]
+    fake.set_stream_offers(seeded[2], external)
+    with pytest.raises(ConflictError, match=r"изменили в Keitaro.*добавлены: 18005"):
+        editor.push_stream(stream.id)
+    assert fake.stream_offers(seeded[2]) == external  # чужая правка не затёрта
+    assert not any(method == "PUT" for method, _, _ in fake.requests)
+    assert stream_dirty(stream)  # черновик остался на месте
+
+
+def test_conflict_message_lists_removed_and_changed_offers(editor, stream, fake, seeded):
+    editor.add_offer(stream.id, 18004)
+    fake.set_stream_offers(seeded[2], [(18001, 50), (18003, 50)])
+    with pytest.raises(ConflictError) as exc:
+        editor.push_stream(stream.id)
+    assert "удалены: 18002" in str(exc.value)
+    assert "доли изменены: 18001, 18003" in str(exc.value)
+
+
+def test_push_works_after_refetch_when_keitaro_changed(editor, stream, fake, seeded):
+    fake.set_stream_offers(seeded[2], [(18001, 50), (18002, 50)])
+    editor.fetch_campaign(seeded[0])  # забираем чужие правки
+    editor.add_offer(stream.id, 18004)
+    editor.push_stream(stream.id)
+    assert fake.stream_offers(seeded[2]) == [(18001, 34), (18002, 33), (18004, 33)]
+
+
+def test_push_is_refused_when_stream_was_deleted_in_keitaro(editor, stream, fake, seeded):
+    editor.add_offer(stream.id, 18004)
+    del fake.streams[seeded[2]]
+    with pytest.raises(ConflictError, match="удалён в Keitaro"):
+        editor.push_stream(stream.id)
+
+
+def test_push_campaign_checks_every_stream_before_writing(editor, fake, seeded):
+    second = fake.seed_stream(seeded[0], "More offers", position=3, offers=[(18004, 100)])
+    campaign = editor.fetch_campaign(seeded[0])
+    first_stream, second_stream = campaign.streams[1], campaign.streams[2]
+    editor.add_offer(first_stream.id, 18005)
+    editor.add_offer(second_stream.id, 18001)
+    fake.set_stream_offers(second, [(18004, 60), (18002, 40)])  # чужая правка во втором потоке
+    with pytest.raises(ConflictError, match="More offers"):
+        editor.push_campaign(seeded[0])
+    assert not any(method == "PUT" for method, _, _ in fake.requests)  # не ушёл и первый поток
+    assert fake.stream_offers(seeded[2]) == [(18001, 34), (18002, 33), (18003, 33)]
+    assert stream_dirty(first_stream)

@@ -55,6 +55,9 @@ class KeitaroClient:
     def list_campaign_streams(self, campaign_id: int) -> list[dict]:
         return self._request("GET", f"/campaigns/{campaign_id}/streams")
 
+    def get_stream(self, stream_id: int) -> dict:
+        return self._request("GET", f"/streams/{stream_id}")
+
     def create_stream(self, payload: dict) -> dict:
         return self._request("POST", "/streams", json=payload)
 

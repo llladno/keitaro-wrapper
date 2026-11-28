@@ -113,6 +113,16 @@ def test_push_all(api, campaign_id):
     assert api.post(f"/api/campaigns/{campaign_id}/push").status_code == 409
 
 
+def test_push_conflict_when_keitaro_changed_after_fetch(api, campaign_id, fake):
+    stream = landing(api.post(f"/api/campaigns/{campaign_id}/fetch").json())
+    api.post(f"/api/streams/{stream['id']}/offers", json={"offer_id": 18004})
+    fake.set_stream_offers(stream["keitaro_id"], [(18001, 100)])  # кто-то поправил поток в Keitaro
+    response = api.post(f"/api/streams/{stream['id']}/push")
+    assert response.status_code == 409
+    assert "изменили в Keitaro" in response.json()["detail"]
+    assert fake.stream_offers(stream["keitaro_id"]) == [(18001, 100)]
+
+
 def test_error_mapping(api, campaign_id):
     assert api.get("/api/campaigns/999").status_code == 404
     assert api.post("/api/streams/999/cancel").status_code == 404
