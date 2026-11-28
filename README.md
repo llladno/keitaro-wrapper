@@ -13,10 +13,10 @@
 
 ## Быстрый старт
 
-Нужен Python 3.11+ и доступ в интернет (стенд Keitaro и Alpine.js с CDN).
+Нужен Python 3.11 или новее (проверено на 3.11 и 3.13) и доступ в интернет (стенд Keitaro и Alpine.js с CDN).
 
 ```bash
-python3.11 -m venv .venv
+python3 -m venv .venv       # python3 --version должен показать 3.11 или новее, иначе python3.13 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
