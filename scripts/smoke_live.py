@@ -13,6 +13,7 @@ from pathlib import Path
 import app.models  # noqa: F401
 from app.config import get_settings
 from app.db import Base, make_engine, make_session_factory
+from app.errors import ConflictError
 from app.keitaro.catalog import Catalog
 from app.keitaro.client import KeitaroClient
 from app.services.creator import CampaignCreator
@@ -36,7 +37,7 @@ def main() -> None:
         raise SystemExit("KEITARO_API_KEY не задан в .env")
     client = KeitaroClient(settings.api_base, settings.keitaro_api_key)
     catalog = Catalog(client, settings.catalog_ttl_seconds)
-    first, extra = catalog.offers()[0], catalog.offers()[1]
+    first, extra, third = catalog.offers()[:3]
 
     url = f"sqlite:///{Path(tempfile.mkdtemp()) / 'smoke.db'}"
     Base.metadata.create_all(make_engine(url))
@@ -70,7 +71,30 @@ def main() -> None:
         assert not stream_dirty(stream)
 
         editor.fetch_campaign(campaign_id)
-        print("OK: create / fetch / add / push / remove / bring back / cancel отработали")
+
+        # защита Push: поток поменяли в Keitaro после загрузки, Push обязан отказаться
+        editor.add_offer(stream.id, extra["id"])
+        landing_id = next(s["id"] for s in client.list_campaign_streams(campaign_id) if s.get("schema") == "landings")
+        client.update_stream(
+            landing_id,
+            {
+                "offers": [
+                    {"offer_id": first["id"], "share": 70, "state": "active"},
+                    {"offer_id": third["id"], "share": 30, "state": "active"},
+                ]
+            },
+        )
+        try:
+            editor.push_stream(stream.id)
+        except ConflictError as exc:
+            print("защита Push сработала:", exc)
+        else:
+            raise AssertionError("Push должен был отказаться: поток изменили в Keitaro")
+        assert remote_offers(client, campaign_id) == [(first["id"], 70), (third["id"], 30)]
+        editor.fetch_campaign(campaign_id)
+        assert not stream_dirty(stream)
+
+        print("OK: create / fetch / add / push / remove / bring back / cancel и защита Push отработали")
     finally:
         client.delete_campaign(campaign_id)
         print("кампания", campaign_id, "удалена")
